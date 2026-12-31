@@ -12,4 +12,10 @@ public interface NetworkManagerAccessor {
 
     @Accessor("channel")
     Channel enderlock$getChannel();
+
+    @Accessor("field_152463_r")
+    boolean enderlock$isEncrypted();
+
+    @Accessor("field_152463_r")
+    void enderlock$setIsEncrypted(boolean encrypted);
 }

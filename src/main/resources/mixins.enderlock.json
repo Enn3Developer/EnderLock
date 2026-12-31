@@ -5,7 +5,14 @@
   "refmap": "mixins.enderlock.refmap.json",
   "target": "@env(DEFAULT)",
   "compatibilityLevel": "JAVA_8",
-  "mixins": ["MixinNetHandlerLoginServer", "NetworkManagerAccessor"],
-  "client": ["MixinNetHandlerLoginClient"],
+  "mixins": [
+    "MixinC01PacketEncryptionResponse",
+    "MixinNetHandlerLoginServer",
+    "MixinS01PacketEncryptionRequest",
+    "NetworkManagerAccessor"
+  ],
+  "client": [
+    "MixinNetHandlerLoginClient"
+  ],
   "server": []
 }

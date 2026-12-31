@@ -9,11 +9,13 @@ import net.minecraft.util.EnumChatFormatting;
 import org.lwjgl.input.Keyboard;
 
 import com.enn3developer.enderlock.crypto.FingerprintUtil;
+import com.enn3developer.enderlock.crypto.PqcProtocol;
 
 /**
  * SSH-style trust-on-first-use confirmation screen. Two variants: first connect (neutral) and key mismatch (alarming,
  * safe default is Disconnect — Escape and Enter both disconnect, they never trust).
  *
+ * <p>
  * While this screen is open it takes over pumping the network from GuiConnecting, so disconnects and (after
  * accepting) the rest of the login are still processed.
  */
@@ -23,17 +25,17 @@ public class GuiTrustServer extends GuiScreen {
     private static final int BUTTON_DISCONNECT = 1;
 
     private final ParkedHandshake handshake;
-    /** The previously pinned fingerprint; non-null means this is the mismatch variant. */
-    private final String expectedFingerprint;
+    /** The previously pinned entry; non-null means this is the mismatch / key-change variant. */
+    private final KnownHostsStore.HostPin expectedPin;
     private boolean accepted;
 
-    public GuiTrustServer(ParkedHandshake handshake, String expectedFingerprint) {
+    public GuiTrustServer(ParkedHandshake handshake, KnownHostsStore.HostPin expectedPin) {
         this.handshake = handshake;
-        this.expectedFingerprint = expectedFingerprint;
+        this.expectedPin = expectedPin;
     }
 
     private boolean isMismatch() {
-        return expectedFingerprint != null;
+        return expectedPin != null;
     }
 
     @Override
@@ -95,11 +97,19 @@ public class GuiTrustServer extends GuiScreen {
     private void disconnect() {
         String reason;
         if (isMismatch()) {
-            reason = "EnderLock: server key mismatch — connection aborted.\nExpected: " + expectedFingerprint
-                + "\nReceived: "
+            reason = "EnderLock: server identity key mismatch — connection aborted.\nExpected ("
+                + expectedPin.algorithm()
+                + "): "
+                + expectedPin.fingerprint()
+                + "\nReceived ("
+                + PqcProtocol.IDENTITY_ALGORITHM
+                + "): "
                 + handshake.getFingerprint();
         } else {
-            reason = "EnderLock: server key not trusted by user.\nFingerprint: " + handshake.getFingerprint();
+            reason = "EnderLock: server identity key not trusted by user.\nFingerprint ("
+                + PqcProtocol.IDENTITY_ALGORITHM
+                + "): "
+                + handshake.getFingerprint();
         }
         handshake.disconnect(reason);
     }
@@ -121,7 +131,7 @@ public class GuiTrustServer extends GuiScreen {
         }
 
         int wrapWidth = Math.min(this.width - 50, 380);
-        int y = 20;
+        int y = 18;
 
         if (isMismatch()) {
             this.drawCenteredString(
@@ -146,7 +156,7 @@ public class GuiTrustServer extends GuiScreen {
             centerX,
             y,
             0xAAAAAA);
-        y += 16;
+        y += 14;
 
         String body = I18n.format(isMismatch() ? "enderlock.trust.body.mismatch" : "enderlock.trust.body.first");
         this.fontRendererObj.drawSplitString(body, centerX - wrapWidth / 2, y, wrapWidth, 0xDDDDDD);
@@ -156,16 +166,16 @@ public class GuiTrustServer extends GuiScreen {
         if (isMismatch()) {
             this.drawCenteredString(
                 this.fontRendererObj,
-                I18n.format("enderlock.trust.expected"),
+                I18n.format("enderlock.trust.expected", expectedPin.algorithm()),
                 centerX,
                 y,
                 0xAAAAAA);
             y += 11;
-            y = drawFingerprint(expectedFingerprint, centerX, y, 0x55FF55);
+            y = drawFingerprint(expectedPin.fingerprint(), centerX, y, 0x55FF55);
             y += 6;
             this.drawCenteredString(
                 this.fontRendererObj,
-                I18n.format("enderlock.trust.received"),
+                I18n.format("enderlock.trust.received", PqcProtocol.IDENTITY_ALGORITHM),
                 centerX,
                 y,
                 0xAAAAAA);
@@ -174,7 +184,7 @@ public class GuiTrustServer extends GuiScreen {
         } else {
             this.drawCenteredString(
                 this.fontRendererObj,
-                I18n.format("enderlock.trust.fingerprint"),
+                I18n.format("enderlock.trust.fingerprint", PqcProtocol.IDENTITY_ALGORITHM),
                 centerX,
                 y,
                 0xAAAAAA);

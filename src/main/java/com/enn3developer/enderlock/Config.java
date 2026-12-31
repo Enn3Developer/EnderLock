@@ -6,22 +6,25 @@ import net.minecraftforge.common.config.Configuration;
 
 public class Config {
 
-    /** Server-side master switch. When false the vanilla offline (plaintext) login flow is left untouched. */
+    /**
+     * Server-side master switch. When true, both offline-mode and online-mode TCP logins use EnderLock's post-quantum
+     * hybrid handshake and AES-256-GCM transport encryption. When false, vanilla login behavior is left untouched.
+     */
     public static boolean enabled = true;
 
     /**
      * Login timeout in seconds, applied on the server to connections going through the EnderLock handshake and on the
-     * client as the window in which the trust screen may stay open. Vanilla kicks after 30 seconds, which is not
-     * enough for a user reading a fingerprint confirmation screen.
+     * client as the window in which the trust screen may stay open. Vanilla kicks after 30 seconds, which is not enough
+     * for a user reading a fingerprint confirmation screen.
      */
     public static int loginTimeoutSeconds = 300;
 
     /**
-     * Client-side: attempt the regular Mojang session-server join (best effort, failures are ignored) before the
-     * EnderLock handshake. Keeps premium accounts working on online-mode servers. Offline accounts simply fail the
-     * call and continue.
+     * Client-side: whether to allow falling back to vanilla's legacy RSA-1024 + AES-128-CFB8 handshake when connecting
+     * to a server that does not have EnderLock installed. Disabled by default to prevent downgrade attacks; even when
+     * enabled, hosts already pinned with a post-quantum key in {@code known_hosts} will never downgrade.
      */
-    public static boolean attemptMojangSessionJoin = true;
+    public static boolean allowLegacyVanillaFallback = false;
 
     private static File enderLockDir;
 
@@ -34,7 +37,8 @@ public class Config {
             "enabled",
             Configuration.CATEGORY_GENERAL,
             enabled,
-            "Master switch for the server side. When false, offline-mode logins stay plaintext like vanilla.");
+            "Master switch for the server side. When true, both offline-mode and online-mode logins require"
+                + " EnderLock post-quantum encryption (ML-DSA-87 + ML-KEM-1024/X448 + AES-256-GCM).");
         loginTimeoutSeconds = configuration.getInt(
             "loginTimeoutSeconds",
             Configuration.CATEGORY_GENERAL,
@@ -43,13 +47,13 @@ public class Config {
             3600,
             "Login timeout in seconds for connections handled by EnderLock. Raised well above vanilla's 30s"
                 + " because the client may sit on the key-confirmation screen.");
-        attemptMojangSessionJoin = configuration.getBoolean(
-            "attemptMojangSessionJoin",
+        allowLegacyVanillaFallback = configuration.getBoolean(
+            "allowLegacyVanillaFallback",
             "client",
-            attemptMojangSessionJoin,
-            "Attempt the regular Mojang session join before the EnderLock handshake (best effort, failures are"
-                + " ignored). Keeps premium accounts compatible with online-mode servers. Offline/LAN-only setups"
-                + " can disable this to avoid a useless HTTP call on every connect.");
+            allowLegacyVanillaFallback,
+            "Allow connecting to non-EnderLock servers using vanilla RSA-1024 + AES-128-CFB8 encryption."
+                + " Disabled by default to prevent downgrade attacks. Even when enabled, servers previously pinned"
+                + " with a post-quantum key in known_hosts will never be downgraded.");
 
         if (configuration.hasChanged()) {
             configuration.save();

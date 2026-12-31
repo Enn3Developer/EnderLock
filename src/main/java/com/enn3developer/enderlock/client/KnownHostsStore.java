@@ -15,13 +15,20 @@ import java.util.regex.Pattern;
 
 import com.enn3developer.enderlock.Config;
 import com.enn3developer.enderlock.EnderLock;
+import com.enn3developer.enderlock.crypto.PqcProtocol;
 
 /**
- * SSH-style known-hosts store ({@code config/enderlock/known_hosts}). One entry per line:
- * {@code normalized_address SHA256-fingerprint}. Corrupted lines are dropped with a warning (the affected servers are
- * then treated as unknown and re-prompt) and the file is healed on the next successful trust.
+ * SSH-style known-hosts store ({@code config/enderlock/known_hosts}).
+ *
+ * <p>
+ * Format: {@code normalized_address ML-DSA-87 SHA256-fingerprint}. Legacy v1 two-column entries
+ * ({@code normalized_address SHA256-fingerprint}) are preserved as algorithm {@code RSA} so upgrading a server from
+ * legacy RSA to post-quantum {@code ML-DSA-87} triggers an explicit confirmation prompt instead of silently dropping
+ * the previous pin.
  */
 public final class KnownHostsStore {
+
+    public static final String LEGACY_RSA_ALGORITHM = "RSA";
 
     private static final Pattern FINGERPRINT_PATTERN = Pattern.compile("^[0-9A-F]{2}(?::[0-9A-F]{2}){31}$");
     private static final int DEFAULT_PORT = 25565;
@@ -29,7 +36,14 @@ public final class KnownHostsStore {
     private static KnownHostsStore instance;
 
     private final File file;
-    private final Map<String, String> pins = new HashMap<>();
+    private final Map<String, HostPin> pins = new HashMap<>();
+
+    public record HostPin(String algorithm, String fingerprint) {
+
+        public boolean isPqc() {
+            return PqcProtocol.IDENTITY_ALGORITHM.equals(algorithm);
+        }
+    }
 
     public static synchronized KnownHostsStore instance() {
         if (instance == null) {
@@ -38,7 +52,8 @@ public final class KnownHostsStore {
         return instance;
     }
 
-    private KnownHostsStore(File file) {
+    /** Package-private for unit tests. */
+    KnownHostsStore(File file) {
         this.file = file;
         load();
     }
@@ -55,14 +70,19 @@ public final class KnownHostsStore {
                     continue;
                 }
                 String[] parts = line.split("\\s+");
-                if (parts.length != 2 || !FINGERPRINT_PATTERN.matcher(parts[1])
+                if (parts.length == 3 && isSupportedAlgorithm(parts[1])
+                    && FINGERPRINT_PATTERN.matcher(parts[2])
+                        .matches()) {
+                    pins.put(parts[0].toLowerCase(Locale.ROOT), new HostPin(parts[1], parts[2]));
+                } else if (parts.length == 2 && FINGERPRINT_PATTERN.matcher(parts[1])
                     .matches()) {
-                    EnderLock.LOG.warn(
-                        "Corrupted known_hosts entry ignored (server will re-prompt, file heals on next trust): '{}'",
-                        line);
-                    continue;
-                }
-                pins.put(parts[0].toLowerCase(Locale.ROOT), parts[1]);
+                        // Legacy EnderLock v1 RSA pin: keep so the user sees an explicit key-upgrade prompt.
+                        pins.put(parts[0].toLowerCase(Locale.ROOT), new HostPin(LEGACY_RSA_ALGORITHM, parts[1]));
+                    } else {
+                        EnderLock.LOG.warn(
+                            "Corrupted known_hosts entry ignored (server will re-prompt, file heals on next trust): '{}'",
+                            line);
+                    }
             }
         } catch (Exception e) {
             pins.clear();
@@ -72,14 +92,18 @@ public final class KnownHostsStore {
         }
     }
 
-    /** The pinned fingerprint for a normalized address, or null if unknown. */
-    public synchronized String getFingerprint(String normalizedAddress) {
+    private static boolean isSupportedAlgorithm(String alg) {
+        return PqcProtocol.IDENTITY_ALGORITHM.equals(alg) || LEGACY_RSA_ALGORITHM.equals(alg);
+    }
+
+    /** The pinned host entry for a normalized address, or null if unknown. */
+    public synchronized HostPin getPin(String normalizedAddress) {
         return pins.get(normalizedAddress);
     }
 
-    /** Pins (or replaces) the fingerprint and flushes to disk before returning. */
-    public synchronized void pin(String normalizedAddress, String fingerprint) throws IOException {
-        pins.put(normalizedAddress, fingerprint);
+    /** Pins (or replaces) the host's post-quantum identity fingerprint and flushes to disk before returning. */
+    public synchronized void pin(String normalizedAddress, String algorithm, String fingerprint) throws IOException {
+        pins.put(normalizedAddress, new HostPin(algorithm, fingerprint));
         save();
     }
 
@@ -89,12 +113,19 @@ public final class KnownHostsStore {
             throw new IOException("Could not create " + dir);
         }
         StringBuilder sb = new StringBuilder();
-        sb.append("# EnderLock known hosts — trusted server key fingerprints (SHA-256).\n");
+        sb.append("# EnderLock known hosts — trusted server identity key fingerprints (SHA-256).\n");
+        sb.append("# Format: <host:port> <algorithm> <SHA-256>\n");
         sb.append("# Delete a line to forget a server; you will be prompted again on the next connect.\n");
-        for (Map.Entry<String, String> entry : new TreeMap<>(pins).entrySet()) {
+        for (Map.Entry<String, HostPin> entry : new TreeMap<>(pins).entrySet()) {
             sb.append(entry.getKey())
                 .append(' ')
-                .append(entry.getValue())
+                .append(
+                    entry.getValue()
+                        .algorithm())
+                .append(' ')
+                .append(
+                    entry.getValue()
+                        .fingerprint())
                 .append('\n');
         }
         File tmp = new File(dir, file.getName() + ".tmp");
